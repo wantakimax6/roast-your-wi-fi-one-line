@@ -25,9 +25,11 @@
 //
 // Revision note: validation counts Unicode code points (not UTF-16
 // code units), rejects text that cannot round-trip through UTF-8
-// unchanged, and the program reads the written file back to confirm
-// it is byte-identical to the validated line before reporting
-// success. The roast line itself is untouched.
+// unchanged, rejects control characters, Unicode line/paragraph
+// separators and invisible format characters, and the program reads
+// the written file back to confirm it is byte-identical to the
+// validated line before reporting success. The roast line itself is
+// untouched.
 
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -83,6 +85,47 @@ function checkLine(line: string): void {
   }
   if (line.includes("\n") || line.includes("\r")) {
     throw new Error("Roast must be a single line.");
+  }
+  // Control characters (U+0000–U+001F, U+007F) are invisible yet
+  // counted by the gate, and a terminal or judge rendering them can
+  // mangle the line — a tab, bell or escape has no place in a roast
+  // meant to be read aloud. U+2028 and U+2029 are Unicode line and
+  // paragraph separators: they are line breaks the \n/\r check above
+  // does not catch, so a line carrying one would silently become two
+  // lines for the judge while passing as one here.
+  for (const ch of line) {
+    const code = ch.codePointAt(0) as number;
+    if (
+      code < 0x20 ||
+      code === 0x7f ||
+      code === 0x2028 ||
+      code === 0x2029
+    ) {
+      throw new Error(
+        `Roast must not contain control or line-separator characters (found U+${code.toString(16).toUpperCase().padStart(4, "0")}).`,
+      );
+    }
+  }
+  // Invisible format characters — zero-width space (U+200B), zero-width
+  // joiner/non-joiner (U+200C/U+200D), byte-order mark (U+FEFF) and the
+  // other Cf format characters — are counted by the gate but invisible
+  // to the judge, so they could smuggle extra characters into the line
+  // or change how it renders without anyone seeing why. Reject them
+  // outright; a roast should contain only characters the reader can see.
+  for (const ch of line) {
+    const code = ch.codePointAt(0) as number;
+    if (
+      code === 0x200b ||
+      code === 0x200c ||
+      code === 0x200d ||
+      code === 0xfeff ||
+      (code >= 0x2060 && code <= 0x2064) ||
+      (code >= 0xfff0 && code <= 0xfff8)
+    ) {
+      throw new Error(
+        `Roast must not contain invisible format characters (found U+${code.toString(16).toUpperCase().padStart(4, "0")}).`,
+      );
+    }
   }
 }
 
